@@ -17,6 +17,17 @@ sweden <- read_excel("data/data.xls", sheet=1)
 colnames(sweden) <- c("kilo", "zone", "bonus", "make", "insured", "claims", "payment")
 ```
 
+```{r}
+# 빈도 모형(model1, Poisson GLM)과 심도 모형(model2, Gamma GLM)
+# - kilo, zone, make: 범주형 / bonus: 수치형(무사고 등급)
+model1 <- glm(claims ~ factor(kilo) + factor(zone) + bonus + factor(make) + offset(log(insured)),
+              family = poisson(link = "log"), data = sweden %>% filter(insured > 0))
+
+model2 <- glm(payment / claims ~ factor(kilo) + factor(zone) + bonus + factor(make),
+              family = Gamma(link = "log"), weights = claims,
+              data = sweden %>% filter(claims > 0))
+```
+
 ## a) Part 1,2 모델 이용 -> 보험 가입자 및 차량유형 별로 차등화된 보험료 산출 공식 제시
 
 ```{r}
@@ -78,7 +89,7 @@ print(summary(sweden$loss_ratio))
 
 ```{r}
 # 시각화
-loss_df <- data.frame(loss_ratio = loss_ratios_finite) %>%
+loss_df <- data.frame(loss_ratio = sweden$loss_ratio) %>%
   filter(is.finite(loss_ratio)) # 무한값 제거
 
 
@@ -94,7 +105,7 @@ p1 <- loss_df %>%
 p2 <- loss_df %>% 
   ggplot(aes(y = loss_ratio)) + 
   geom_boxplot(fill = "darkgreen") +
-  geom_point(aes(y = mean(loss_ratio, na.rm = TRUE)), color = "red") +
+  geom_point(aes(x = 0, y = mean(loss_ratio, na.rm = TRUE)), color = "red") +
   theme_minimal()
 
 grid.arrange(p1,p2)
@@ -225,7 +236,7 @@ canada_obs <- canada %>% group_by(Merit_gp, Class_gp) %>%
             .groups = 'drop')
 
 
-canada_sev <- canada %>% filter(Claims > 0) %>%
+canada_sev_obs <- canada %>% filter(Claims > 0) %>%
   group_by(Merit_gp, Class_gp) %>%
   summarise(Cost_tot = sum(Cost),
             Claims_tot_sev = sum(Claims),

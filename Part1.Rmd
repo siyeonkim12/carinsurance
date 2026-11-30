@@ -205,9 +205,9 @@ df_nb <- origin %>% filter(Insured>0) %>%
 m <- sum(df_nb$Insured)
 
 # Base model
-nb_full <- glm.nb(Claims ~ offset(log(Insured)) + Kilometres + Zone + Bonus + Make+
-                    Kilometres:Zone + Kilometres:Bonus + Kilometres:Make + 
-                    Zone:Bonus + Zone:Make + Bonus:Make, 
+nb_full <- glm.nb(Claims ~ offset(log(Insured)) + fct_Kilo + fct_Zone + fct_Bonus + fct_Make +
+                    fct_Kilo:fct_Zone + fct_Kilo:fct_Bonus + fct_Kilo:fct_Make + 
+                    fct_Zone:fct_Bonus + fct_Zone:fct_Make + fct_Bonus:fct_Make, 
                   data=df_nb)
 nb_null <- glm.nb(Claims ~ offset(log(Insured)), data=df_nb)
 

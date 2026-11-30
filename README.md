@@ -21,7 +21,7 @@
 1. 이 폴더에 `data/` 폴더를 만들고 데이터 파일을 넣습니다. (데이터는 저장소에 포함되어 있지 않습니다.)
    - `data/1977-스웨덴자동차 보험_1956-캐나다자동차보험자료.xlsx` — Part 1, 2
    - `data/data.xls` — Part 3
-2. Part 3는 빈도 모형 `model1`(Poisson GLM)과 심도 모형 `model2`(Gamma GLM) 객체를 사용합니다. 실행 전에 두 모형을 먼저 적합해 두어야 합니다.
+2. Part 1, 2, 3은 각각 독립적으로 실행됩니다. Part 3는 파일 안에서 빈도 모형(`model1`, Poisson GLM)과 심도 모형(`model2`, Gamma GLM)을 적합한 뒤 보험료와 손해율을 계산합니다.
 
 ## Shiny App
 
