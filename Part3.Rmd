@@ -1,0 +1,254 @@
+---
+title: "P6_part3_gemini"
+output: html_document
+date: "2025-10-30"
+---
+```{r}
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(gridExtra)
+```
+
+# Part 3) 할증 보험료 자동계산 Application 개발
+```{r}
+sweden <- read_excel("data/data.xls", sheet=1)
+
+colnames(sweden) <- c("kilo", "zone", "bonus", "make", "insured", "claims", "payment")
+```
+
+## a) Part 1,2 모델 이용 -> 보험 가입자 및 차량유형 별로 차등화된 보험료 산출 공식 제시
+
+```{r}
+new_data <- expand.grid(kilo = factor(1:5, ordered = TRUE), 
+                        zone = factor(1:7), 
+                        bonus = 1:7, 
+                        make = factor(1:9))
+
+# (중요) Insured 변수 처리:
+# model_freq를 만들 때 offset(log(Insured))를 사용했습니다.
+# λ_ijkl (1인당 빈도율)을 예측하려면 Insured 값을 1로 고정해야 합니다.
+# log(Insured) = log(1) = 0 이므로, offset이 예측에 영향을 주지 않아
+# 순수한 1인당 비율(λ_ijkl)이 나옵니다.
+new_data$insured <- 1
+
+
+lambda <- predict(model1, newdata = new_data, type = "response")
+mu <- predict(model2, newdata = new_data, type = "response")
+premium_rate <- lambda * mu
+
+
+premium_table <- data.frame(
+  new_data[, c("kilo", "zone", "bonus", "make")],
+  lambda_pred = lambda,
+  mu_pred = mu,
+  premium_rate = premium_rate)
+```
+
+
+## b) GLM 이용 -> 각 수준조합 별로 손해율 계산
+```{r}
+# model1: 1번 모델 (Poisson GLM)
+# model2: 2번 모델 (Gamma GLM)
+# 실제 데이터(2182개)에 대해 예측
+
+# model1는 offset(log(Insured))를 사용했으므로, 
+# 1인당 비율(λ)을 얻기 위해 Insured=1인 가상 데이터로 예측해야 합니다.
+sweden_lambda <- sweden
+sweden_lambda$insured <- 1
+
+
+lambda_pred <- predict(model1, newdata = sweden_lambda, type = "response")
+mu_pred <- predict(model2, newdata = sweden, type = "response")
+premium_pred <- lambda_pred * mu_pred
+```
+
+
+```{r}
+sweden$premium_pred <- premium_pred
+
+sweden$earned_premium <- sweden$insured * sweden$premium_pred
+sweden$loss_ratio <- sweden$payment / sweden$earned_premium
+
+# 수입보험료(earned_premium)가 0인 경우, 손해율(loss_ratio)이 Inf (무한대) 또는 NaN (계산불가)이 될 수 있습니다.
+# 시각화 시 이런 값들은 제외해야 합니다.
+print(summary(sweden$loss_ratio))
+```
+
+
+```{r}
+# 시각화
+loss_df <- data.frame(loss_ratio = loss_ratios_finite) %>%
+  filter(is.finite(loss_ratio)) # 무한값 제거
+
+
+# Histogram
+p1 <- loss_df %>% 
+  ggplot(aes(x = loss_ratio)) + 
+  geom_histogram(bins = 50, fill = "darkgreen", color = "grey" ) +
+  geom_vline(xintercept = 1, color = "red", linetype = "dashed", linewidth = 1) + 
+  theme_minimal()
+
+
+# Boxplot
+p2 <- loss_df %>% 
+  ggplot(aes(y = loss_ratio)) + 
+  geom_boxplot(fill = "darkgreen") +
+  geom_point(aes(y = mean(loss_ratio, na.rm = TRUE)), color = "red") +
+  theme_minimal()
+
+grid.arrange(p1,p2)
+```
+
+
+## c) 전체손해율 계산
+```{r}
+# --- 1. (b)에서 사용한 데이터 프레임 준비 ---
+# sweden_data에는 'Payment' (실제지급보험금)와 
+# 'earned_premium' (수입보험료) 컬럼이 있어야 합니다.
+
+
+total_payment <- sum(sweden$payment, na.rm = TRUE)
+total_earned_premium <- sum(sweden$earned_premium, na.rm = TRUE)
+
+overall_loss_ratio <- total_payment / total_earned_premium
+
+
+cat("--- 전체 손해율 검토 ---\n")
+cat("총 실제지급보험금 (Total Payment):", total_payment, "\n")
+cat("총 수입보험료 (Total Earned Premium):", total_earned_premium, "\n")
+cat("전체 손해율 (Overall Loss Ratio):", round(overall_loss_ratio, 4), "\n")
+```
+
+
+## d) 단순계산보험료, GLM 이용한 추정보험료 차이점, 장단점
+```{r}
+sweden$simple_rate <- sweden$payment / sweden$insured
+
+# p_ijkl (GLM보험료)와 simple_rate (단순보험료) 비교
+print(sweden %>% 
+        select(kilo, zone, bonus, make, insured, claims, simple_rate, premium_pred))
+```
+
+
+--------------------------------------------
+
+
+# Canada 보험자료 이용
+```{r}
+canada <- read_excel("data/data.xls", sheet=2)[,c(1:6)]
+canada <- canada %>% mutate(Merit = as.ordered(Merit),
+                            Class = as.factor(Class))
+```
+
+
+## a) 개인별 연간 사고횟수 확률변수
+```{r warning=F}
+# try 1
+canada_poi <- glm(Claims/Insured ~ Merit+Class, 
+                  data=canada, family="poisson")
+summary(canada_poi)
+```
+
+
+```{r warning=F}
+# try 2
+canada_poi <- glm(Claims~offset(log(Insured))+Merit+Class,
+                  family="poisson", data=canada)
+summary(canada_poi)
+```
+
+
+```{r warning=F}
+# try 3
+canada <- canada %>% 
+  mutate(Merit_gp = ifelse(Merit %in% c(0, 1), "Low", "High"),
+         Class_gp = case_when(Class == 1 ~ "NoRisk",
+                              Class == 3 ~ "Business",
+                              TRUE ~ "Risk"))
+
+
+canada_agg <- canada %>% group_by(Merit_gp, Class_gp) %>%
+  summarise(Claims_tot = sum(Claims),
+            Insured_tot = sum(Insured),
+            .groups = "drop")
+
+summary(canada_agg)
+
+
+canada_poi <- glm(Claims_tot ~ Merit_gp + Class_gp, 
+                 family = poisson(link = "log"), 
+                 offset = log(Insured_tot),
+                 data = canada_agg)
+summary(canada_poi)
+```
+
+
+## b) 사고 1건당 보험금 확률변수
+```{r}
+canada_sev <- canada %>% filter(Claims > 0)
+
+
+canada_gam <- glm(Cost/Claims~Merit+Class, data=canada_sev,
+                  family=Gamma(link="log"),weights=Claims)
+summary(canada_gam)
+```
+
+
+## c) 보험 가입자와 차량유형 별로 차등화된 1년간 자동차 보혐료(rate)
+```{r}
+freq_table <- canada_agg %>% 
+  mutate(freq_pred = predict(canada_poi, newdata = ., type = "response") / Insured_tot)
+
+canada <- canada %>% 
+  mutate(pred_sev = exp(predict(canada_gam, newdata = ., type = "link")))
+
+
+canada_final <- canada %>% 
+  left_join(select(freq_table, Merit_gp, Class_gp, freq_pred), 
+            by = c("Merit_gp", "Class_gp")) %>% 
+  mutate(Premium_Rate = freq_pred * pred_sev)
+
+
+premium_table <- canada_final %>%
+  select(Merit, Class, Merit_gp, Class_gp, freq_pred, pred_sev, Premium_Rate)
+
+print(premium_table)
+```
+
+
+```{r}
+canada_obs <- canada %>% group_by(Merit_gp, Class_gp) %>%
+  summarise(Claims_tot = sum(Claims),
+            Insured_tot = sum(Insured),
+            freq_obs = sum(Claims) / sum(Insured),
+            .groups = 'drop')
+
+
+canada_sev <- canada %>% filter(Claims > 0) %>%
+  group_by(Merit_gp, Class_gp) %>%
+  summarise(Cost_tot = sum(Cost),
+            Claims_tot_sev = sum(Claims),
+            sev_obs = sum(Cost)/sum(Claims),
+            .groups = 'drop')
+
+
+canada_tot <- left_join(canada_obs, canada_sev_obs, 
+                        by = c("Merit_gp", "Class_gp")) %>%
+  mutate(prem_obs = freq_obs * sev_obs)
+
+print(canada_tot)
+```
+
+```{r}
+predicted_agg <- canada_final %>% group_by(Merit_gp, Class_gp) %>%
+  summarise(Premium_Rate_Pred = weighted.mean(Premium_Rate, w = Insured))
+
+
+comparison_table <- left_join(canada_tot, predicted_agg, 
+                              by = c("Merit_gp", "Class_gp"))
+
+
+print(comparison_table)
+```
+

@@ -1,0 +1,26 @@
+# ---- 수업 제공 데이터 / 학습 결과물은 커밋하지 않기 ----
+data/
+Data/
+model/
+mydata/
+*.xls
+*.xlsx
+*.csv
+*.rds
+*.RData
+*.rda
+*.zip
+
+# ---- knit 결과물 ----
+*.html
+*.md
+!README.md
+*_files/
+*_cache/
+
+# ---- R / RStudio ----
+.Rproj.user/
+.Rhistory
+.Rapp.history
+rsconnect/
+.DS_Store

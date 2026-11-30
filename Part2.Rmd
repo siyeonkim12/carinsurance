@@ -1,0 +1,97 @@
+---
+title: "Part2"
+author: "Team project (5 members)"
+date: "2025-10-30"
+output: html_document
+---
+
+```{r}
+## load libraries
+library(readxl)
+library(tidyverse)
+
+library(gridExtra)
+
+knitr::opts_chunk$set(fig.path = "figures_2/")
+```
+
+```{r}
+## load dataset
+origin <- read_excel("data/1977-스웨덴자동차 보험_1956-캐나다자동차보험자료.xlsx", sheet=1)
+head(origin)
+```
+
+```{r}
+## a)
+df_gamma <- origin %>% 
+  filter(Claims>0) %>%
+  mutate(fc_Kilo=as.factor(Kilometres),
+                      fct_Zone=as.factor(Zone), 
+                      fct_Make=as.factor(Make),
+                      fct_Bonus=as.factor(Bonus)) %>%
+  dplyr::select(-Zone, -Make, -Bonus, -Kilometres)
+
+n <- sum(df_gamma$Claims)
+
+# Base model
+gamma_full <- glm(Payment/Claims ~ 
+                     fc_Kilo + fct_Zone + fct_Bonus + fct_Make + 
+                     fc_Kilo:fct_Zone + fc_Kilo:fct_Bonus + fc_Kilo:fct_Make + 
+                     fct_Zone:fct_Bonus + fct_Zone:fct_Make + fct_Bonus:fct_Make, 
+                   data=df_gamma,
+                   weights=Claims,
+                  family = Gamma(link = "log"))
+```
+
+```{r}
+## (b)
+# n 값 설정
+n.gamma <- df_gamma %>% pull(Claims)
+
+# 단순추정값
+y.bar <- df_gamma %>% mutate(yy=Payment/Claims) %>% pull(yy)
+
+# 평균 사고 빈도
+v.hat <- 1/summary(gamma_full)$dispersion
+mu.hat <- gamma_full$fitted.values 
+
+# Pearson 표준화 잔차
+pearson <- (y.bar-mu.hat)/sqrt((mu.hat^2)/(v.hat*n.gamma))
+
+# Deviance
+dev <- residuals(gamma_full, type="deviance")
+```
+
+```{r}
+# Graph를 그리기 위한 데이터프레임 생성
+df_residuals <- tibble(pearson_AIC = pearson, deviance_AIC = dev) %>%
+  pivot_longer(cols = everything(), names_to = "residual_type", values_to = "value") %>%
+  separate(residual_type, into = c("residual_group", "model"), sep = "_")
+```
+
+```{r}
+ggplot(df_residuals, aes(x = model, y = value, fill = model)) +
+  geom_boxplot() +
+  facet_wrap(~ residual_group, scales = "free_y") + 
+  labs(title = "Gamma Model Residuals (Boxplots)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_residuals, aes(x = value, fill = model)) +
+  geom_histogram(bins = 30, alpha = 0.7, position = "identity") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Gamma Model Residuals (Histograms)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_residuals, aes(sample = value, color = model)) +
+  geom_qq() +
+  geom_qq_line(color = "black", linetype = "dashed") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Gamma Model Residuals (Normal Q-Q Plots)") +
+  theme(plot.title=element_text(hjust=0.5))
+```
+```{r}
+## (c)
+# 단순 추정값은 n이 작을 때 극도로 불안정하거나(n>0) 추정이 불가능(n=0)하지만, 
+# GLM 추정량은 전체 데이터의 구조를 학습하여 이 $n$이 작은 그룹에도 안정적이고 합리적인 추정치를 제공
+```
+

@@ -1,0 +1,278 @@
+---
+title: "Part1"
+author: "Team project (5 members)"
+date: "2025-10-30"
+output:
+  html_document: default
+  word_document: default
+---
+
+```{r}
+## load libraries
+library(readxl)
+library(tidyverse)
+library(MASS)
+library(gridExtra)
+library(here)
+
+## save the graph
+knitr::opts_chunk$set(fig.path = "figures_1/")
+```
+
+```{r}
+## load dataset
+origin <- read_excel("data/1977-스웨덴자동차 보험_1956-캐나다자동차보험자료.xlsx", sheet=1)
+head(origin)
+```
+
+```{r}
+## a)
+df_poisson <- origin %>% 
+  filter(Insured>0) %>%
+  mutate(
+    # factorize
+    fct_Kilo = as.factor(Kilometres),
+    fct_Zone = as.factor(Zone),
+    fct_Make = as.factor(Make),
+    fct_Bonus = as.factor(Bonus)
+    ) %>%
+  dplyr::select(-Zone, -Make, -Bonus, -Kilometres)
+
+m <- sum(df_poisson$Insured)
+
+# Base model
+pois_full <- glm(Claims ~ offset(log(Insured)) + 
+                     fct_Kilo + fct_Zone + fct_Bonus + fct_Make +
+                     fct_Kilo:fct_Zone + fct_Kilo:fct_Bonus + fct_Kilo:fct_Make + 
+                     fct_Zone:fct_Bonus + fct_Zone:fct_Make + fct_Bonus:fct_Make,
+                   data=df_poisson, 
+                   family = poisson(link = "log"))
+pois_null <- glm(Claims ~ offset(log(Insured)), 
+                   data=df_poisson, 
+                   family = poisson(link = "log"))
+
+# Stepwise Feature Selection
+pois_both_AIC <- step(pois_full, direction="both", trace=F)
+pois_both_BIC <- step(pois_full, direction="both", k=log(m), trace=F)
+```
+
+```{r}
+## b)
+df_binomial <- origin %>%
+  filter(Insured>0) %>%
+  filter(Claims/Insured <= 1) %>% 
+  mutate(fc_Kilo=as.factor(Kilometres),
+         fct_Zone=as.factor(Zone), 
+         fct_Make=as.factor(Make),
+         fct_Bonus=as.factor(Bonus)) %>%
+  dplyr::select(-Kilometres, -Zone, -Make, -Bonus)
+
+m <- sum(df_binomial$Insured)
+
+# Base model
+binom_full <- glm(cbind(Claims, Insured-Claims) ~  
+                     fc_Kilo + fct_Zone + fct_Bonus + fct_Make + 
+                     fc_Kilo:fct_Zone + fc_Kilo:fct_Bonus + fc_Kilo:fct_Make + 
+                     fct_Zone:fct_Bonus + fct_Zone:fct_Make + fct_Bonus:fct_Make, 
+                   data=df_binomial, 
+                   family = binomial(link="logit"))
+binom_null <- glm(cbind(Claims, Insured-Claims) ~ 1, 
+                   data=df_binomial, 
+                   family = binomial(link="logit"))
+
+# Stepwise Feature Selection
+binom_both_AIC <- step(binom_full, direction="both", trace=F)
+binom_both_BIC <- step(binom_full, direction="both", k=log(m), trace=F)
+```
+
+```{r}
+# summary(pois_both_AIC)
+2229.8/1958 
+3005.9/2134
+# 포아송 분포 과대 분산 상태
+```
+```{r}
+## (c)
+# m 값 설정
+m.pois <- df_poisson %>% pull(Insured)
+m.binom <- df_binomial %>% pull(Insured)
+
+# 단순추정값
+lambda.bar.pois <- df_poisson %>% mutate(ll=Claims/Insured) %>% pull(ll)
+lambda.bar.binom <- df_binomial %>% mutate(ll=Claims/Insured) %>% pull(ll)
+
+# 평균 사고 빈도
+mu.hat1 <- pois_both_AIC$fitted.values # AIC
+mu.hat2 <- pois_both_BIC$fitted.values # BIC
+
+lambda.hat1 <- mu.hat1/m.pois
+lambda.hat2 <- mu.hat2/m.pois
+
+prob.hat1 <- binom_both_AIC$fitted.values # AIC
+prob.hat2 <- binom_both_BIC$fitted.values # BIC
+
+# Pearson 표준화 잔차
+pearson.poiss1 <- (lambda.bar.pois-lambda.hat1)/sqrt(lambda.hat1/m.pois)
+pearson.poiss2 <- (lambda.bar.pois-lambda.hat2)/sqrt(lambda.hat2/m.pois)
+
+pearson.binom1 <- (lambda.bar.binom-prob.hat1)/sqrt(prob.hat1*(1-prob.hat1)/m.binom)
+pearson.binom2 <- (lambda.bar.binom-prob.hat2)/sqrt(prob.hat2*(1-prob.hat2)/m.binom)
+
+# Deviance
+dev.poiss1 <- residuals(pois_both_AIC, type="deviance")
+dev.poiss2 <- residuals(pois_both_BIC, type="deviance")
+
+dev.binom1 <- residuals(binom_both_AIC, type="deviance")
+dev.binom2 <- residuals(binom_both_BIC, type="deviance")
+```
+
+```{r}
+# Graph를 그리기 위한 데이터프레임 생성
+df_poisson_residuals <- tibble(pearson_AIC = pearson.poiss1, pearson_BIC = pearson.poiss2,
+                               deviance_AIC = dev.poiss1, deviance_BIC = dev.poiss2) %>%
+  pivot_longer(cols = everything(), names_to = "residual_type", values_to = "value") %>%
+  separate(residual_type, into = c("residual_group", "model"), sep = "_")
+
+df_binomial_residuals <- tibble(pearson_AIC = pearson.binom1, pearson_BIC = pearson.binom2,
+                                deviance_AIC = dev.binom1, deviance_BIC = dev.binom2) %>%
+  pivot_longer(cols = everything(), names_to = "residual_type", values_to = "value") %>%
+  separate(residual_type, into = c("residual_group", "model"), sep = "_")
+```
+
+```{r}
+ggplot(df_poisson_residuals, aes(x = model, y = value, fill = model)) +
+  geom_boxplot() +
+  facet_wrap(~ residual_group, scales = "free_y") + 
+  labs(title = "Poisson Model Residuals (Boxplots)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_poisson_residuals, aes(x = value, fill = model)) +
+  geom_histogram(bins = 30, alpha = 0.7, position = "identity") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Poisson Model Residuals (Histograms)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_poisson_residuals, aes(sample = value, color = model)) +
+  geom_qq() +
+  geom_qq_line(color = "black", linetype = "dashed") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Poisson Model Residuals (Normal Q-Q Plots)") +
+  theme(plot.title=element_text(hjust=0.5))
+```
+```{r}
+ggplot(df_binomial_residuals, aes(x = model, y = value, fill = model)) +
+  geom_boxplot() +
+  facet_wrap(~ residual_group, scales = "free_y") + 
+  labs(title = "Binomial Model Residuals (Boxplots)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_binomial_residuals, aes(x = value, fill = model)) +
+  geom_histogram(bins = 30, alpha = 0.7, position = "identity") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Binomial Model Residuals (Histograms)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_binomial_residuals, aes(sample = value, color = model)) +
+  geom_qq() +
+  geom_qq_line(color = "black", linetype = "dashed") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Binomial Model Residuals (Normal Q-Q Plots)") +
+  theme(plot.title=element_text(hjust=0.5))
+```
+```{r}
+# Binomial이 더 나아 보인다.
+
+## (d)
+# 이론적으로는 Poisson이 적합
+# 다만 과대산포 문제가 있다다
+
+## (e)
+# GLM이 m값이 작을 때 훨씬 안정적이다.
+```
+
+```{r}
+## (f)
+df_nb <- origin %>% filter(Insured>0) %>%
+  mutate(
+    # factorize
+    fct_Kilo = as.factor(Kilometres),
+    fct_Zone = as.factor(Zone),
+    fct_Make = as.factor(Make),
+    fct_Bonus = as.factor(Bonus)
+    ) %>%
+  dplyr::select(-Zone, -Make, -Bonus, -Kilometres)
+
+m <- sum(df_nb$Insured)
+
+# Base model
+nb_full <- glm.nb(Claims ~ offset(log(Insured)) + Kilometres + Zone + Bonus + Make+
+                    Kilometres:Zone + Kilometres:Bonus + Kilometres:Make + 
+                    Zone:Bonus + Zone:Make + Bonus:Make, 
+                  data=df_nb)
+nb_null <- glm.nb(Claims ~ offset(log(Insured)), data=df_nb)
+
+# Stepwise Feature Selection
+nb_both_AIC <- step(nb_full, direction="both", trace=F)
+nb_both_BIC <- step(nb_full, direction="both", k=log(m), trace=F)
+```
+
+```{r}
+summary(nb_both_AIC)
+```
+```{r}
+m.nb <- df_nb %>% pull(Insured)
+
+alpha.hat1 <- 1 / nb_both_AIC$theta
+alpha.hat2 <- 1 / nb_both_BIC$theta
+
+mu.hat1.nb <- nb_both_AIC$fitted.values
+mu.hat2.nb <- nb_both_BIC$fitted.values
+
+lambda.hat1.nb <- mu.hat1.nb / m.nb
+lambda.hat2.nb <- mu.hat2.nb / m.nb
+
+# 단순 추정값
+lambda.bar.nb <- df_nb %>% mutate(ll = Claims/Insured) %>% pull(ll)
+
+
+var_lambda1 <- (lambda.hat1.nb/m.nb)*(1+lambda.hat1.nb*m.nb*alpha.hat1)
+var_lambda2 <- (lambda.hat2.nb/m.nb)*(1+lambda.hat2.nb*m.nb*alpha.hat2)
+
+pearson.nb1 <- (lambda.bar.nb-lambda.hat1.nb)/sqrt(var_lambda1)
+pearson.nb2 <- (lambda.bar.nb-lambda.hat2.nb)/sqrt(var_lambda2)
+
+dev.nb1 <- residuals(nb_both_AIC, type = "deviance")
+dev.nb2 <- residuals(nb_both_BIC, type = "deviance")
+```
+
+```{r}
+df_nb_residuals <- tibble(pearson_AIC = pearson.nb1, 
+                               pearson_BIC = pearson.nb2,
+                               deviance_AIC = dev.nb1, 
+                               deviance_BIC = dev.nb2) %>%
+  pivot_longer(cols = everything(), 
+               names_to = "residual_type", 
+               values_to = "value") %>%
+  separate(residual_type, into = c("residual_group", "model"), sep = "_")
+```
+
+```{r}
+ggplot(df_nb_residuals, aes(x = model, y = value, fill = model)) +
+  geom_boxplot() +
+  facet_wrap(~ residual_group, scales = "free_y") + 
+  labs(title = "Nb Model Residuals (Boxplots)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_nb_residuals, aes(x = value, fill = model)) +
+  geom_histogram(bins = 30, alpha = 0.7, position = "identity") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Nb Model Residuals (Histograms)") +
+  theme(plot.title=element_text(hjust=0.5))
+
+ggplot(df_nb_residuals, aes(sample = value, color = model)) +
+  geom_qq() +
+  geom_qq_line(color = "black", linetype = "dashed") +
+  facet_grid(model ~ residual_group) + 
+  labs(title = "Nb Model Residuals (Normal Q-Q Plots)") +
+  theme(plot.title=element_text(hjust=0.5))
+```
